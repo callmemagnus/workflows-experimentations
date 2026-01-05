@@ -1,0 +1,83 @@
+name: Manual Major Version Bump
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "confirm" to proceed with major version bump'
+        required: true
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  major-bump:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate confirmation
+        if: ${{ github.event.inputs.confirm != 'confirm' }}
+        run: |
+          echo "Error: You must type 'confirm' to proceed with major version bump"
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ github.token }}
+
+      - name: Install xmlstarlet
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xmlstarlet
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Bump major version
+        run: |
+          set -e
+          set -o pipefail
+
+          # Read current version
+          CURRENT_VERSION=$(xmlstarlet sel -t -v "//version" version.xml)
+          echo "Current version: $CURRENT_VERSION"
+
+          # Validate version format
+          if ! [[ "$CURRENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: Invalid version format: $CURRENT_VERSION"
+            exit 1
+          fi
+
+          # Calculate new major version
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT_VERSION"
+          NEW_VERSION="$((MAJOR + 1)).0.0"
+
+          echo "New version will be: $NEW_VERSION"
+
+          # Update version.xml
+          xmlstarlet ed --inplace -u "//version" -v "$NEW_VERSION" version.xml
+
+          # Verify update
+          UPDATED_VERSION=$(xmlstarlet sel -t -v "//version" version.xml)
+          if [ "$UPDATED_VERSION" != "$NEW_VERSION" ]; then
+            echo "Error: Version update failed"
+            exit 1
+          fi
+
+          echo "Successfully updated version to $NEW_VERSION"
+
+          # Commit and tag
+          git add version.xml
+          git commit -m "chore: bump major version to $NEW_VERSION [skip ci]"
+          git tag "v$NEW_VERSION"
+
+          # Push
+          git push origin main
+          git push origin "v$NEW_VERSION"
+
+          echo "Major version bump complete: $CURRENT_VERSION -> $NEW_VERSION"
